@@ -3,54 +3,131 @@
 
   const QS = window.QS;          // [вопрос, правильный, неверный×4]
   const N = QS.length;
-  const MASTER = 3;              // сколько раз подряд ответить верно, чтобы вопрос считался выученным
+  const MASTER = 3;              // верных ответов подряд, чтобы вопрос считался выученным
   const BLOCK = 50;
+  const DAY = 864e5;
+  const INTERVALS = [1, 3, 7, 16, 35]; // через сколько дней повторять выученный вопрос
+  const WRITE_MAX = 25;          // в режим «Написать ответ» берём вопросы с короткими ответами
   const KEY = 'tarih500.v1';
   const app = document.getElementById('app');
 
   /* ---------- состояние ---------- */
-  const S = Object.assign({ box: {}, wrong: {}, seen: {}, range: 'all', order: 'rand', streak: {} }, load());
+  const DEF = {
+    box: {}, wrong: {}, right: {}, seen: {}, lvl: {}, due: {}, t: {},
+    days: {}, exams: [], range: 'all', order: 'rand', goal: 30, sound: true, vibro: true,
+    examN: 25, examMin: 0, theme: 'auto',
+  };
+  const S = Object.assign(structuredClone(DEF), load());
+  for (const k of Object.keys(DEF)) if (S[k] == null) S[k] = structuredClone(DEF[k]);
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); updateTop(); }
 
   const box = i => S.box[i] || 0;
   const isMastered = i => box(i) >= MASTER;
   const isError = i => (S.wrong[i] || 0) > 0 && !isMastered(i);
+  const isDue = i => isMastered(i) && S.due[i] && S.due[i] <= Date.now();
+  // старый прогресс без дат повторения
+  for (let i = 0; i < N; i++) if (isMastered(i) && !S.due[i]) { S.due[i] = Date.now() + DAY; S.lvl[i] = 0; }
 
-  function record(i, ok) {
-    S.seen[i] = 1;
-    if (ok) S.box[i] = Math.min(box(i) + 1, MASTER + 1);
-    else { S.box[i] = 0; S.wrong[i] = (S.wrong[i] || 0) + 1; }
-    save();
+  const dkey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = () => S.days[dkey()] || 0;
+  function streak() {
+    let n = 0; const d = new Date();
+    if ((S.days[dkey(d)] || 0) < S.goal) d.setDate(d.getDate() - 1);
+    while ((S.days[dkey(d)] || 0) >= S.goal) { n++; d.setDate(d.getDate() - 1); }
+    return n;
   }
 
+  function record(i, ok, silent = false) {
+    const now = Date.now();
+    S.seen[i] = 1; S.t[i] = now;
+    const before = today();
+    S.days[dkey()] = before + 1;
+    if (ok) {
+      S.right[i] = (S.right[i] || 0) + 1;
+      if (!isMastered(i)) {
+        S.box[i] = box(i) + 1;
+        if (isMastered(i)) { S.lvl[i] = 0; S.due[i] = now + INTERVALS[0] * DAY; }
+      } else if (isDue(i)) {
+        S.lvl[i] = Math.min((S.lvl[i] || 0) + 1, INTERVALS.length - 1);
+        S.due[i] = now + INTERVALS[S.lvl[i]] * DAY;
+      }
+    } else {
+      S.wrong[i] = (S.wrong[i] || 0) + 1;
+      S.box[i] = isMastered(i) ? 1 : 0;
+      delete S.lvl[i]; delete S.due[i];
+    }
+    save();
+    if (!silent) feedback(ok);
+    if (before < S.goal && before + 1 >= S.goal) later(() => toast(`Цель на сегодня выполнена · серия ${streak()} ${plural(streak(), 'день', 'дня', 'дней')}`), 300);
+  }
+
+  /* ---------- звук и вибрация ---------- */
+  let ac;
+  function beep(freqs, type = 'sine', dur = .09, vol = .08) {
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      let t = ac.currentTime;
+      for (const f of freqs) {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = type; o.frequency.value = f;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+        o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + .02);
+        t += dur * .8;
+      }
+    } catch { /* без звука */ }
+  }
+  function feedback(ok) {
+    if (S.sound) ok ? beep([660, 990]) : beep([196, 165], 'triangle', .16, .1);
+    if (S.vibro && navigator.vibrate) navigator.vibrate(ok ? 12 : [30, 40, 30]);
+  }
+
+  /* ---------- утилиты ---------- */
   const ids = (from, to) => Array.from({ length: to - from }, (_, k) => from + k);
+  const ALL = ids(0, N);
   const blocks = Array.from({ length: Math.ceil(N / BLOCK) }, (_, k) => [k * BLOCK, Math.min(N, (k + 1) * BLOCK)]);
   function rangeIds(r = S.range) {
-    if (r === 'all') return ids(0, N);
+    if (r === 'all') return ALL;
     const [a, b] = blocks[r]; return ids(a, b);
   }
   const rangeLabel = (r = S.range) => r === 'all' ? 'все 500' : `${blocks[r][0] + 1}–${blocks[r][1]}`;
+  const ordered = list => S.order === 'rand' ? shuffle(list) : list.slice().sort((a, b) => a - b);
 
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c; };
+  const nq = n => `${n} ${plural(n, 'вопрос', 'вопроса', 'вопросов')}`;
+  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const ICON = {
+    learn: '<path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/>',
+    cards: '<rect x="3" y="6" width="14" height="15" rx="2.5"/><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17"/>',
+    write: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    test: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
+    exam: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
+    review: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4M8.5 14.5l2.2 2.2 4.8-4.7"/>',
+    errors: '<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>',
+    hard: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.2 1-3.7 2-4.6.3 1.6 1.2 2.6 2.2 2.6C10.6 8.7 11 5.6 12 3z"/>',
+    stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    list: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  };
 
   let onKey = null;
   let timers = [];
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
   function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  let clock = null;
 
   function view(html, keys = null) {
     clearTimers();
+    clearInterval(clock);
     app.innerHTML = html;
     onKey = keys;
     window.scrollTo({ top: 0 });
   }
 
   document.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (onKey && onKey(e) !== false) { /* handled */ }
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (onKey) onKey(e);
   });
   document.addEventListener('click', e => {
     const g = e.target.closest('[data-go]');
@@ -58,37 +135,63 @@
   });
 
   function updateTop() {
-    const m = ids(0, N).filter(isMastered).length;
-    document.getElementById('topProgress').innerHTML = `выучено<br><b>${m}</b> / ${N}`;
+    const m = ALL.filter(isMastered).length;
+    document.getElementById('topProgress').innerHTML = `выучено <b>${m}</b> / ${N}`;
   }
 
   function toast(text) {
+    document.querySelectorAll('.toast').forEach(t => t.remove());
     const t = document.createElement('div');
     t.className = 'toast'; t.textContent = text; document.body.appendChild(t);
-    setTimeout(() => t.remove(), 1800);
+    setTimeout(() => t.remove(), 2600);
+  }
+
+  const backBar = title => `<div class="bar"><button class="back" data-go="home" aria-label="Назад">←</button><h2 style="margin:0">${title}</h2></div>`;
+  const progBar = (done, total, extra = '') => `
+    <div class="bar">
+      <button class="back" id="quit" aria-label="Назад">←</button>
+      <div class="track"><div style="width:${total ? done / total * 100 : 0}%"></div></div>
+      <div class="count">${extra}${done}/${total}</div>
+    </div>`;
+  function bindQuit(ask) {
+    const q = app.querySelector('#quit');
+    if (q) q.onclick = () => { if (!ask() || confirm('Выйти? Ответы уже сохранены в прогрессе.')) home(); };
   }
 
   /* ---------- маршруты ---------- */
   function go(where) {
-    ({ home, learn: () => learn(rangeIds()), errors: () => learn(ids(0, N).filter(isError), true),
-       cards, test: testSetup, exam: () => runTest(pickExam(25), true), list }[where] || home)();
+    ({
+      home,
+      learn: () => learn(rangeIds()),
+      errors: () => learn(ALL.filter(isError), 'errors'),
+      review: () => runTest(shuffle(ALL.filter(isDue)), { title: 'Повторение', review: true }),
+      cards, write, test: testSetup, exam: examSetup, list, hard, stats, settings,
+    }[where] || home)();
   }
 
   /* ---------- главная ---------- */
   function home() {
-    const all = ids(0, N);
-    const m = all.filter(isMastered).length;
-    const p = all.filter(i => S.seen[i] && !isMastered(i)).length;
-    const err = all.filter(isError).length;
+    const m = ALL.filter(isMastered).length;
+    const p = ALL.filter(i => S.seen[i] && !isMastered(i)).length;
+    const err = ALL.filter(isError).length;
+    const due = ALL.filter(isDue).length;
+    const hardN = ALL.filter(i => (S.wrong[i] || 0) >= 2).length;
     const C = 2 * Math.PI * 50;
     const rIds = rangeIds();
     const rLeft = rIds.filter(i => !isMastered(i)).length;
+    const wN = rIds.filter(i => QS[i][1].length <= WRITE_MAX).length;
+    const td = today(), st = streak();
 
     const chip = (r, label) => {
       const list = rangeIds(r), done = list.filter(isMastered).length;
       return `<button class="chip ${S.range === r ? 'on' : ''}" data-range="${r}">
         <div class="fill" style="width:${done / list.length * 100}%"></div><span>${label}</span></button>`;
     };
+    const mode = (go, ico, cls, title, text, opt = '') =>
+      `<button class="mode ${opt}" data-go="${go}" ${opt.includes('off') ? 'disabled' : ''}>
+        <div class="ico ${cls}">${svg(ICON[ico])}</div>
+        ${opt.includes('wide') ? `<div><b>${title}</b><br><span>${text}</span></div>` : `<b>${title}</b><span>${text}</span>`}
+      </button>`;
 
     view(`
       <section class="card hero">
@@ -99,14 +202,27 @@
           <text x="60" y="69" text-anchor="middle">${Math.round(m / N * 100)}%</text>
         </svg>
         <div>
-          <h1>${m === N ? 'Все 500 выучены!' : m === 0 ? 'Начнём учить' : `Осталось ${N - m} ${plural(N - m, 'вопрос', 'вопроса', 'вопросов')}`}</h1>
+          <h1>${m === N ? 'Все 500 выучены!' : m === 0 ? 'Начнём учить' : `Осталось ${nq(N - m)}`}</h1>
           <div class="legend">
             <span><i style="background:var(--ok)"></i>выучено ${m}</span>
             <span><i style="background:var(--warn)"></i>в процессе ${p}</span>
             <span><i style="background:transparent"></i>не начато ${N - m - p}</span>
           </div>
+          <div class="goal">
+            <div class="goal-top">
+              <span>Сегодня <b>${td}</b> / ${S.goal} ${td >= S.goal ? '✓' : ''}</span>
+              <span class="streak ${st ? 'on' : ''}">${svg(ICON.hard)} ${st} ${plural(st, 'день', 'дня', 'дней')} подряд</span>
+            </div>
+            <div class="goal-track"><div style="width:${Math.min(100, td / S.goal * 100)}%"></div></div>
+          </div>
         </div>
       </section>
+
+      ${due ? `<button class="due" data-go="review">
+        <div class="ico c1">${svg(ICON.review)}</div>
+        <div><b>Пора повторить ${nq(due)}</b><br><span>Выученные вопросы возвращаются через 1, 3, 7, 16 и 35 дней, чтобы не забылись к экзамену</span></div>
+        <span class="go">→</span>
+      </button>` : ''}
 
       <div class="section-title">Какие вопросы учим</div>
       <div class="chips">
@@ -121,48 +237,34 @@
         <button class="${S.order === 'seq' ? 'on' : ''}" data-order="seq">По порядку</button>
       </div>
 
-      <div class="section-title">Режим</div>
+      <div class="section-title">Учить</div>
       <div class="modes">
-        <button class="mode" data-go="learn" ${rLeft ? '' : 'disabled'}>
-          <div class="ico c1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></div>
-          <b>Заучивание</b><span>${rLeft ? `Как «Заучивание» в Квизлете: вопрос выучен после ${MASTER} верных ответов подряд. Осталось ${rLeft}` : 'Этот блок выучен'}</span>
-        </button>
-        <button class="mode" data-go="cards">
-          <div class="ico c2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="15" rx="2.5"/><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17"/></svg></div>
-          <b>Карточки</b><span>Вопрос — переверни — ответ. Быстро прогнать блок</span>
-        </button>
-        <button class="mode" data-go="test">
-          <div class="ico c3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div>
-          <b>Тест</b><span>Случайные вопросы, ответ видно сразу</span>
-        </button>
-        <button class="mode" data-go="exam">
-          <div class="ico c4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg></div>
-          <b>Пробный экзамен</b><span>25 случайных из всех 500, таймер, результат только в конце</span>
-        </button>
-        <button class="mode wide" data-go="errors" ${err ? '' : 'disabled'}>
-          <div class="ico c5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg></div>
-          <div><b>Работа над ошибками</b><br><span>${err ? `${err} ${plural(err, 'вопрос', 'вопроса', 'вопросов')}, в которых были ошибки` : 'Ошибок пока нет'}</span></div>
-        </button>
-        <button class="mode wide" data-go="list">
-          <div class="ico c6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
-          <div><b>Все вопросы с ответами</b><br><span>Поиск по тексту, можно спрятать ответы и проверять себя</span></div>
-        </button>
+        ${mode('learn', 'learn', 'c1', 'Заучивание', rLeft ? `Вопрос выучен после ${MASTER} верных ответов подряд. Осталось ${rLeft}` : 'Этот блок выучен', rLeft ? 'hl' : 'off')}
+        ${mode('cards', 'cards', 'c2', 'Карточки', 'Вопрос — переверни — ответ. Быстро прогнать блок')}
+        ${mode('write', 'write', 'c3', 'Написать ответ', `Без вариантов — вспоминаешь сама. ${wN} ${plural(wN, 'вопрос', 'вопроса', 'вопросов')} с короткими ответами`)}
+        ${mode('review', 'review', 'c5', 'Повторение', due ? `${nq(due)} на сегодня` : 'На сегодня всё повторено', due ? '' : 'off')}
       </div>
 
-      <p class="small muted" style="margin-top:30px;text-align:center">
-        Прогресс хранится в этом браузере. Варианты ответов каждый раз перемешиваются.<br>
-        <button id="reset" style="background:none;border:0;color:var(--bad);text-decoration:underline;padding:6px">Сбросить прогресс</button>
-      </p>
+      <div class="section-title">Проверить себя</div>
+      <div class="modes">
+        ${mode('test', 'test', 'c3', 'Тест', 'Случайные вопросы из блока, ответ видно сразу')}
+        ${mode('exam', 'exam', 'c4', 'Пробный экзамен', `${S.examN} из всех 500${S.examMin ? `, ${S.examMin} мин` : ''}, результат в конце`)}
+        ${mode('errors', 'errors', 'c5', 'Работа над ошибками', err ? `${nq(err)} с ошибками, ещё не исправлены` : 'Ошибок пока нет', 'wide' + (err ? '' : ' off'))}
+        ${mode('hard', 'hard', 'c4', 'Самые трудные', hardN ? `${nq(hardN)}, где ошибалась 2 раза и больше` : 'Появятся, когда будут повторные ошибки', 'wide' + (hardN ? '' : ' off'))}
+      </div>
+
+      <div class="section-title">Ещё</div>
+      <div class="modes">
+        ${mode('stats', 'stats', 'c6', 'Статистика', 'Блоки, точность, дни, экзамены', 'wide')}
+        ${mode('list', 'list', 'c6', 'Все вопросы с ответами', 'Поиск, можно спрятать ответы и проверять себя', 'wide')}
+      </div>
     `);
 
     app.querySelectorAll('[data-order]').forEach(b => b.onclick = () => { S.order = b.dataset.order; save(); home(); });
     app.querySelectorAll('[data-range]').forEach(b => b.onclick = () => { S.range = b.dataset.range; save(); home(); });
-    app.querySelector('#reset').onclick = () => {
-      if (confirm('Точно сбросить весь прогресс?')) { S.box = {}; S.wrong = {}; S.seen = {}; save(); home(); }
-    };
   }
 
-  /* ---------- общий рендер вопроса ---------- */
+  /* ---------- вопрос с вариантами ---------- */
   function questionHTML(i, order, extra = '') {
     return `
       <div class="qnum">Вопрос №${i + 1}${extra}</div>
@@ -184,12 +286,12 @@
   }
 
   /* ---------- заучивание ---------- */
-  function learn(pool, errorsMode = false) {
+  function learn(pool, kind = 'learn') {
     const total = pool.length;
-    // сначала начатые (по возрастанию «коробки»), потом новые по порядку
     const rnd = {}; pool.forEach(i => rnd[i] = Math.random());
     const tie = S.order === 'rand' ? (a, b) => rnd[a] - rnd[b] : (a, b) => a - b;
-    let rest = pool.filter(i => !isMastered(i))
+    // сначала начатые (у кого больше верных), потом новые
+    const rest = pool.filter(i => !isMastered(i))
       .sort((a, b) => (S.seen[b] ? 1 : 0) - (S.seen[a] ? 1 : 0) || box(b) - box(a) || tie(a, b));
     const work = [];
     const refill = () => { while (work.length < 6 && rest.length) work.push(rest.shift()); };
@@ -203,12 +305,9 @@
       last = i;
       const order = shuffle([1, 2, 3, 4, 5]);
       const left = pool.filter(j => !isMastered(j)).length;
+      let locked = false;
       view(`
-        <div class="bar">
-          <button class="back" data-go="home">←</button>
-          <div class="track"><div style="width:${(total - left) / total * 100}%"></div></div>
-          <div class="count">${total - left}/${total}</div>
-        </div>
+        ${progBar(total - left, total)}
         <section class="card">
           ${questionHTML(i, order, ' ' + dots(i))}
           <div class="feedback" id="fb"></div>
@@ -216,14 +315,14 @@
         <p class="hint keys">Клавиши 1–5 — выбрать ответ, Enter — дальше</p>
       `, e => {
         const k = +e.key;
-        if (k >= 1 && k <= 5 && !answeredNow) pick(order[k - 1]);
-        else if (e.key === 'Enter' && answeredNow) next();
+        if (k >= 1 && k <= 5 && !locked) pick(order[k - 1]);
+        else if (e.key === 'Enter' && locked) next();
       });
-      let answeredNow = false;
-      app.querySelectorAll('.opt').forEach(b => b.onclick = () => !answeredNow && pick(+b.dataset.o));
+      bindQuit(() => false);
+      app.querySelectorAll('.opt').forEach(b => b.onclick = () => !locked && pick(+b.dataset.o));
 
       function pick(o) {
-        answeredNow = true; answered++;
+        locked = true; answered++;
         const ok = o === 1;
         if (ok) correct++;
         record(i, ok);
@@ -245,7 +344,7 @@
       view(`
         <section class="card" style="text-align:center">
           <div class="big grad">✓</div>
-          <h1 style="margin-top:12px">${errorsMode ? 'Ошибки исправлены' : `Блок «${rangeLabel()}» выучен`}</h1>
+          <h1 style="margin-top:12px">${kind === 'errors' ? 'Ошибки исправлены' : `Блок «${rangeLabel()}» выучен`}</h1>
           <p class="muted">${answered ? `За эту сессию: ${correct} из ${answered} ответов верные.` : ''}</p>
           <div class="row" style="justify-content:center;margin-top:16px">
             <button class="btn" data-go="exam">Пробный экзамен</button>
@@ -259,20 +358,16 @@
   /* ---------- карточки ---------- */
   function cards() {
     let onlyLeft = rangeIds().some(i => !isMastered(i));
-    let deck, pos, flipped;
-    const build = () => { const d = rangeIds().filter(i => !onlyLeft || !isMastered(i)); deck = S.order === 'rand' ? shuffle(d) : d; pos = 0; };
+    let deck, pos;
+    const build = () => { deck = ordered(rangeIds().filter(i => !onlyLeft || !isMastered(i))); pos = 0; };
     build();
 
     function show() {
-      flipped = false;
+      let flipped = false;
       if (pos >= deck.length) return finish();
       const i = deck[pos];
       view(`
-        <div class="bar">
-          <button class="back" data-go="home">←</button>
-          <div class="track"><div style="width:${pos / deck.length * 100}%"></div></div>
-          <div class="count">${pos + 1}/${deck.length}</div>
-        </div>
+        ${progBar(pos, deck.length)}
         <div class="flash" id="flash">
           <div class="flash-inner">
             <div class="flash-face front">
@@ -298,6 +393,7 @@
         else if (e.key === 'ArrowRight') answer(true);
         else if (e.key === 'ArrowLeft') answer(false);
       });
+      bindQuit(() => false);
       const fl = app.querySelector('#flash');
       fl.onclick = flip;
       function flip() { flipped = !flipped; fl.classList.toggle('flipped', flipped); }
@@ -316,7 +412,7 @@
         <section class="card" style="text-align:center">
           <div class="big grad">✓</div>
           <h1 style="margin-top:12px">Колода пройдена</h1>
-          <p class="muted">Теперь закрепи в режиме «Заучивание»: там нужно выбрать ответ из вариантов, без подсказки.</p>
+          <p class="muted">Теперь закрепи в «Заучивании» или «Написать ответ» — там нужно вспомнить без подсказки.</p>
           <div class="row" style="justify-content:center;margin-top:16px">
             <button class="btn" data-go="learn">Заучивание</button>
             <button class="btn ghost" id="again">Ещё раз</button>
@@ -328,27 +424,147 @@
     show();
   }
 
-  /* ---------- тест ---------- */
+  /* ---------- написать ответ ---------- */
+  const normA = s => ' ' + s.toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ').replace(/(\d)([a-zа-я])/gi, '$1 $2') + ' ';
+  const clean = s => {
+    const words = normA(s).trim().split(/\s+/);
+    const hasNum = words.some(w => /\d|^[ivxlc]+$/.test(w));
+    return words.filter(w => !(hasNum && /^(г|гг|год\S*|в|вв|век\S*|ве\S?)$/.test(w))).join(' ');
+  };
+  function lev(a, b) {
+    const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, k) => k);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  function checkTyped(input, answer) {
+    const a = clean(input), b = clean(answer);
+    if (!a) return false;
+    if (a === b) return true;
+    if ((a.match(/\d+/g) || []).join() !== (b.match(/\d+/g) || []).join()) return false; // цифры — только точно
+    const tol = b.length <= 4 ? 0 : b.length <= 8 ? 1 : b.length <= 15 ? 2 : 3;
+    return lev(a, b) <= tol;
+  }
+
+  function write() {
+    const pool = rangeIds().filter(i => QS[i][1].length <= WRITE_MAX);
+    const list = [...ordered(pool.filter(i => !isMastered(i))), ...ordered(pool.filter(isMastered))];
+    let pos = 0, ok = 0;
+
+    function show() {
+      if (pos >= list.length) return finish();
+      const i = list[pos];
+      let locked = false;
+      view(`
+        ${progBar(pos, list.length)}
+        <section class="card">
+          <div class="qnum">Вопрос №${i + 1} ${dots(i)}</div>
+          <p class="qtext">${esc(QS[i][0])}</p>
+          <form id="f" class="write" autocomplete="off">
+            <input id="inp" class="search" placeholder="Напиши ответ…" autocapitalize="sentences" spellcheck="false" enterkeyhint="done">
+            <div class="row" style="margin-top:12px">
+              <button class="btn" type="submit">Проверить</button>
+              <button class="btn ghost" type="button" id="idk">Не знаю</button>
+            </div>
+          </form>
+          <div class="feedback" id="fb"></div>
+        </section>
+        <p class="hint">Опечатки в 1–2 буквы засчитываются. Если ответила по-другому, но верно — нажми «Засчитать».</p>
+      `, e => { if (e.key === 'Enter' && locked) next(); });
+      bindQuit(() => false);
+      const inp = app.querySelector('#inp');
+      setTimeout(() => inp.focus(), 50);
+      app.querySelector('#f').onsubmit = e => {
+        e.preventDefault();
+        if (locked) return next();
+        if (!inp.value.trim()) return inp.focus();
+        judge(checkTyped(inp.value, QS[i][1]));
+      };
+      app.querySelector('#idk').onclick = () => !locked && judge(false, true);
+
+      function judge(right, skipped = false) {
+        locked = true;
+        inp.readOnly = true;
+        inp.classList.add(right ? 'is-ok' : 'is-bad');
+        const snap = JSON.stringify([S.box[i], S.wrong[i], S.lvl[i], S.due[i], S.days[dkey()]]);
+        record(i, right);
+        if (right) ok++;
+        app.querySelector('.qnum .dots').outerHTML = dots(i);
+        app.querySelector('#f .row').remove();
+        const fb = app.querySelector('#fb');
+        fb.innerHTML = right
+          ? `<div class="msg ok">Верно! <span class="muted" style="font-weight:600">${esc(QS[i][1])}</span></div><button class="btn">Дальше</button>`
+          : `<div class="answer-box"><span class="muted small">Правильный ответ</span><b>${esc(QS[i][1])}</b></div>
+             <div class="row" style="width:100%"><button class="btn" id="nx">Дальше</button>${skipped ? '' : '<button class="btn ghost" id="fix">Засчитать мой ответ</button>'}</div>`;
+        fb.querySelector('.btn').onclick = next;
+        const fix = fb.querySelector('#fix');
+        if (fix) fix.onclick = () => {
+          // откатываем ошибку и засчитываем как верный
+          const [b, w, l, d, dd] = JSON.parse(snap);
+          const put = (o, v) => v == null ? delete o[i] : (o[i] = v);
+          put(S.box, b); put(S.wrong, w); put(S.lvl, l); put(S.due, d); S.days[dkey()] = dd || 0;
+          record(i, true); ok++; next();
+        };
+        if (right) later(next, 1100);
+      }
+    }
+    function next() { pos++; show(); }
+    function finish() {
+      view(`
+        <section class="card" style="text-align:center">
+          <div class="big grad">✓</div>
+          <h1 style="margin-top:12px">Готово</h1>
+          <p class="muted">${ok} из ${list.length} верно</p>
+          <div class="row" style="justify-content:center;margin-top:16px">
+            <button class="btn" data-go="write">Ещё раз</button>
+            <button class="btn ghost" data-go="home">На главную</button>
+          </div>
+        </section>`);
+    }
+    if (!list.length) return view(`${backBar('Написать ответ')}<p class="muted">В этом блоке нет вопросов с короткими ответами.</p>`);
+    show();
+  }
+
+  /* ---------- тест и экзамен ---------- */
   function testSetup() {
     const r = rangeIds();
     const counts = [10, 25, 50, 100].filter(c => c < r.length).concat(r.length);
     view(`
-      <div class="bar"><button class="back" data-go="home">←</button><h2 style="margin:0">Тест</h2></div>
+      ${backBar('Тест')}
       <section class="card setup">
         <div>Вопросы из блока <b>«${rangeLabel()}»</b>. Ответ показывается сразу после выбора.</div>
         <div class="section-title" style="margin:6px 0 0">Сколько вопросов</div>
         <div class="chips">${counts.map(c => `<button class="chip" data-c="${c}"><span>${c === r.length ? `все ${c}` : c}</span></button>`).join('')}</div>
       </section>`);
-    app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => runTest(shuffle(r).slice(0, +b.dataset.c), false));
+    app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => runTest(shuffle(r).slice(0, +b.dataset.c), { title: 'Тест' }));
   }
 
-  function pickExam(n) { return shuffle(ids(0, N)).slice(0, n); }
+  function examSetup() {
+    const sel = (key, vals, label) => `<div class="chips">${vals.map(v => `<button class="chip ${S[key] === v ? 'on' : ''}" data-k="${key}" data-v="${v}"><span>${label(v)}</span></button>`).join('')}</div>`;
+    view(`
+      ${backBar('Пробный экзамен')}
+      <section class="card setup">
+        <div>Случайные вопросы из всех 500. Правильные ответы — только в конце, как на настоящем экзамене.</div>
+        <div class="section-title" style="margin:6px 0 0">Количество вопросов</div>
+        ${sel('examN', [20, 25, 30, 40, 50, 100], v => v)}
+        <div class="section-title" style="margin:6px 0 0">Ограничение по времени</div>
+        ${sel('examMin', [0, 15, 20, 30, 45, 60], v => v ? `${v} мин` : 'без лимита')}
+        <div><button class="btn" id="start" style="margin-top:8px">Начать экзамен</button></div>
+      </section>`);
+    app.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { S[b.dataset.k] = +b.dataset.v; save(); examSetup(); });
+    app.querySelector('#start').onclick = () => runTest(shuffle(ALL).slice(0, S.examN), { title: 'Пробный экзамен', exam: true, limit: S.examMin });
+  }
 
-  function runTest(list, exam) {
+  function runTest(list, opt) {
+    const { exam = false, review = false, limit = 0, title = 'Тест' } = opt;
+    if (!list.length) return home();
     let pos = 0;
     const answers = [];
     const t0 = Date.now();
-    let clock;
 
     function show() {
       if (pos >= list.length) return result();
@@ -356,11 +572,7 @@
       const order = shuffle([1, 2, 3, 4, 5]);
       let locked = false;
       view(`
-        <div class="bar">
-          <button class="back" id="quit">←</button>
-          <div class="track"><div style="width:${pos / list.length * 100}%"></div></div>
-          <div class="count">${exam ? `<span id="clock"></span> · ` : ''}${pos + 1}/${list.length}</div>
-        </div>
+        ${progBar(pos, list.length, exam ? `<span id="clock" class="clock"></span> · ` : '')}
         <section class="card">
           ${questionHTML(i, order, exam ? '' : ' ' + dots(i))}
           <div class="feedback" id="fb"></div>
@@ -371,7 +583,7 @@
         if (k >= 1 && k <= 5 && !locked) pick(order[k - 1]);
         else if (e.key === 'Enter' && locked && !exam) { pos++; show(); }
       });
-      app.querySelector('#quit').onclick = () => { if (!answers.length || confirm('Выйти? Результат этой попытки не сохранится.')) { clearInterval(clock); home(); } };
+      bindQuit(() => exam && answers.length > 0);
       app.querySelectorAll('.opt').forEach(b => b.onclick = () => !locked && pick(+b.dataset.o));
       if (exam) tick();
 
@@ -379,12 +591,13 @@
         locked = true;
         const ok = o === 1;
         answers.push({ i, o, ok });
-        record(i, ok);
         if (exam) {
+          record(i, ok, true); // без звука, чтобы не выдавать, верно ли
           app.querySelector(`.opt[data-o="${o}"]`).classList.add('pick');
           later(() => { pos++; show(); }, 260);
           return;
         }
+        record(i, ok);
         markAnswer(o);
         const fb = app.querySelector('#fb');
         fb.innerHTML = `<div class="msg ${ok ? 'ok' : 'bad'}">${ok ? 'Верно!' : 'Неверно'}</div><button class="btn">Дальше</button>`;
@@ -395,46 +608,128 @@
 
     function tick() {
       clearInterval(clock);
-      const upd = () => { const el = document.getElementById('clock'); if (el) el.textContent = fmt(Date.now() - t0); };
+      const upd = () => {
+        const el = document.getElementById('clock');
+        const spent = Date.now() - t0;
+        if (limit) {
+          const left = limit * 60e3 - spent;
+          if (left <= 0) { clearInterval(clock); toast('Время вышло'); return result(); }
+          if (el) { el.textContent = fmt(left); el.classList.toggle('low', left < 60e3); }
+        } else if (el) el.textContent = fmt(spent);
+      };
       upd(); clock = setInterval(upd, 1000);
     }
-    const fmt = ms => { const s = ms / 1000 | 0; return `${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`; };
+    const fmt = ms => { const s = Math.max(0, ms / 1000 | 0); return `${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`; };
 
     function result() {
       clearInterval(clock);
+      const total = list.length;
       const ok = answers.filter(a => a.ok).length;
-      const pct = Math.round(ok / answers.length * 100);
+      const skipped = list.slice(answers.length).map(i => ({ i, o: null, ok: false }));
+      const wrong = answers.filter(a => !a.ok).concat(skipped);
+      const pct = Math.round(ok / total * 100);
       const [g, col] = pct >= 90 ? ['отлично', 'var(--ok)'] : pct >= 75 ? ['хорошо', 'var(--acc2)'] : pct >= 50 ? ['удовл.', 'var(--warn)'] : ['надо повторить', 'var(--bad)'];
-      const wrong = answers.filter(a => !a.ok);
+      if (exam) { S.exams.push({ d: Date.now(), n: total, ok, s: (Date.now() - t0) / 1000 | 0 }); S.exams = S.exams.slice(-30); save(); }
       view(`
         <section class="card">
-          <div class="muted small">${exam ? `Пробный экзамен · ${fmt(Date.now() - t0)}` : 'Тест'}</div>
+          <div class="muted small">${title}${exam ? ` · ${fmt(Date.now() - t0)}` : ''}</div>
           <div style="margin:10px 0 6px"><span class="big">${pct}%</span><span class="grade" style="--gc:${col}">${g}</span></div>
-          <div class="muted">${ok} из ${answers.length} верно</div>
+          <div class="muted">${ok} из ${total} верно${skipped.length ? ` · без ответа ${skipped.length}` : ''}</div>
           <div class="row" style="margin-top:18px">
-            <button class="btn" id="again">${exam ? 'Новый экзамен' : 'Ещё тест'}</button>
-            ${wrong.length ? '<button class="btn ghost" data-go="errors">Работа над ошибками</button>' : ''}
-            <button class="btn ghost" data-go="home">На главную</button>
+            ${review ? '' : `<button class="btn" id="again">${exam ? 'Новый экзамен' : 'Ещё тест'}</button>`}
+            ${answers.some(a => !a.ok) ? '<button class="btn ghost" data-go="errors">Работа над ошибками</button>' : ''}
+            <button class="btn ${review ? '' : 'ghost'}" data-go="home">На главную</button>
           </div>
         </section>
         ${wrong.length ? `<div class="section-title">Ошибки (${wrong.length})</div>
         <div class="review">${wrong.map(a => `
           <div class="item">
             <div class="q"><span class="muted">№${a.i + 1}.</span> ${esc(QS[a.i][0])}</div>
-            <div class="y">${esc(QS[a.i][a.o])}</div>
+            <div class="y">${a.o ? esc(QS[a.i][a.o]) : 'нет ответа'}</div>
             <div class="c">✓ ${esc(QS[a.i][1])}</div>
           </div>`).join('')}</div>` : ''}
       `);
-      app.querySelector('#again').onclick = () => exam ? runTest(pickExam(list.length), true) : testSetup();
+      const again = app.querySelector('#again');
+      if (again) again.onclick = () => exam ? examSetup() : testSetup();
     }
     show();
+  }
+
+  /* ---------- самые трудные ---------- */
+  function hard() {
+    const list = ALL.filter(i => (S.wrong[i] || 0) >= 2)
+      .sort((a, b) => S.wrong[b] - S.wrong[a] || (S.right[a] || 0) - (S.right[b] || 0));
+    view(`
+      ${backBar('Самые трудные')}
+      <p class="muted" style="margin-top:0">Вопросы, в которых ты ошибалась 2 раза и больше. Сверху — самые проблемные.</p>
+      <div class="row"><button class="btn" id="drill">Прогнать тестом (${list.length})</button></div>
+      <div class="list">${list.map(i => `
+        <div class="li">
+          <div class="n">${i + 1}</div>
+          <div class="q">${esc(QS[i][0])} <span class="badge">✕${S.wrong[i]}${S.right[i] ? ` · ✓${S.right[i]}` : ''}</span></div>
+          <div class="a">${esc(QS[i][1])}</div>
+        </div>`).join('')}</div>`);
+    app.querySelector('#drill').onclick = () => runTest(shuffle(list), { title: 'Самые трудные' });
+  }
+
+  /* ---------- статистика ---------- */
+  function stats() {
+    const totalR = ALL.reduce((s, i) => s + (S.right[i] || 0), 0);
+    const totalW = ALL.reduce((s, i) => s + (S.wrong[i] || 0), 0);
+    const acc = totalR + totalW ? Math.round(totalR / (totalR + totalW) * 100) : 0;
+    const days = Array.from({ length: 14 }, (_, k) => { const d = new Date(); d.setDate(d.getDate() - 13 + k); return d; });
+    const maxD = Math.max(S.goal, ...days.map(d => S.days[dkey(d)] || 0));
+    const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+    const ex = S.exams.slice(-10).reverse();
+    view(`
+      ${backBar('Статистика')}
+      <div class="stats3">
+        <div class="stat"><b>${ALL.filter(isMastered).length}</b><span>выучено</span></div>
+        <div class="stat"><b>${acc}%</b><span>точность</span></div>
+        <div class="stat"><b>${totalR + totalW}</b><span>ответов всего</span></div>
+      </div>
+
+      <div class="section-title">Последние 14 дней</div>
+      <section class="card">
+        <div class="days">${days.map(d => {
+          const v = S.days[dkey(d)] || 0;
+          return `<div class="day ${v >= S.goal ? 'hit' : ''}" title="${v}"><div class="col"><div style="height:${v / maxD * 100}%"></div></div><span>${wd[d.getDay()]}</span></div>`;
+        }).join('')}</div>
+        <div class="small muted" style="margin-top:10px">Жёлтые столбики — дни, когда выполнена цель (${S.goal} в день). Серия: ${streak()} ${plural(streak(), 'день', 'дня', 'дней')}.</div>
+      </section>
+
+      <div class="section-title">По блокам</div>
+      <section class="card blocks">
+        ${blocks.map(([a, b], k) => {
+          const l = ids(a, b), m = l.filter(isMastered).length;
+          const r = l.reduce((s, i) => s + (S.right[i] || 0), 0), w = l.reduce((s, i) => s + (S.wrong[i] || 0), 0);
+          const ac = r + w ? Math.round(r / (r + w) * 100) : null;
+          return `<button class="brow" data-b="${k}">
+            <span class="bn">${a + 1}–${b}</span>
+            <span class="bt"><span style="width:${m / l.length * 100}%"></span></span>
+            <span class="bm">${m}/${l.length}</span>
+            <span class="ba ${ac == null ? '' : ac >= 85 ? 'good' : ac >= 65 ? 'mid' : 'low'}">${ac == null ? '—' : ac + '%'}</span>
+          </button>`;
+        }).join('')}
+        <div class="small muted" style="margin-top:10px">Слева — сколько выучено, справа — процент верных ответов. Нажми на блок, чтобы его учить.</div>
+      </section>
+
+      <div class="section-title">Пробные экзамены</div>
+      <section class="card">
+        ${ex.length ? `<div class="exams">${ex.map(e => {
+          const p = Math.round(e.ok / e.n * 100);
+          return `<div class="ex"><span>${new Date(e.d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</span><b class="${p >= 85 ? 'good' : p >= 65 ? 'mid' : 'low'}">${p}%</b><span class="muted">${e.ok}/${e.n} · ${e.s / 60 | 0}:${String(e.s % 60).padStart(2, '0')}</span></div>`;
+        }).join('')}</div>` : '<span class="muted">Ещё не было. Попробуй, когда выучишь пару блоков.</span>'}
+      </section>
+    `);
+    app.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { S.range = b.dataset.b; save(); learn(rangeIds()); });
   }
 
   /* ---------- список ---------- */
   function list() {
     let q = '', hide = false, scope = 'range';
     view(`
-      <div class="bar"><button class="back" data-go="home">←</button><h2 style="margin:0">Все вопросы</h2></div>
+      ${backBar('Все вопросы')}
       <input class="search" id="s" type="search" placeholder="Поиск: Абылай, 1916, Золотая Орда…" autocomplete="off">
       <div class="row" style="gap:18px">
         <label class="toggle"><input type="checkbox" id="hide"> спрятать ответы</label>
@@ -446,13 +741,13 @@
     function hl(text) {
       const t = esc(text);
       if (!q) return t;
-      const re = new RegExp(norm(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/е/g, '[её]'), 'gi');
+      const re = new RegExp(esc(norm(q)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/е/g, '[её]'), 'gi');
       return t.replace(re, m => `<mark>${m}</mark>`);
     }
     function render() {
-      const base = scope === 'range' ? rangeIds() : ids(0, N);
+      const base = scope === 'range' ? rangeIds() : ALL;
       const nq = norm(q);
-      const hits = base.filter(i => !nq || norm(QS[i][0]).includes(nq) || norm(QS[i][1]).includes(nq));
+      const hits = base.filter(i => !nq || norm(QS[i][0]).includes(nq) || norm(QS[i][1]).includes(nq) || String(i + 1) === nq);
       L.innerHTML = hits.length ? hits.map(i => `
         <div class="li">
           <div class="n ${isMastered(i) ? 'm' : ''}">${i + 1}</div>
@@ -467,6 +762,158 @@
     render();
   }
 
-  updateTop();
-  home();
+  /* ---------- перенос прогресса ---------- */
+  const b64u = bytes => { let s = ''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const unb64u = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  async function pipe(bytes, Stream, fmt) {
+    const s = new Blob([bytes]).stream().pipeThrough(new Stream(fmt));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  async function exportCode() {
+    const q = [];
+    for (const i of ALL) if (S.t[i] || S.seen[i]) q.push([i, box(i), S.lvl[i] ?? -1, S.due[i] ? Math.round(S.due[i] / 6e4) : 0, S.wrong[i] || 0, S.right[i] || 0, S.t[i] ? Math.round(S.t[i] / 1e3) : 0]);
+    const data = new TextEncoder().encode(JSON.stringify({ v: 1, q, d: S.days, e: S.exams, g: S.goal }));
+    if (window.CompressionStream) return 'z' + b64u(await pipe(data, CompressionStream, 'deflate-raw'));
+    return 'j' + b64u(data);
+  }
+  async function importCode(code) {
+    code = code.trim().replace(/^.*#sync=/, '');
+    const raw = unb64u(code.slice(1));
+    const bytes = code[0] === 'z' ? await pipe(raw, DecompressionStream, 'deflate-raw') : raw;
+    const o = JSON.parse(new TextDecoder().decode(bytes));
+    let changed = 0;
+    for (const [i, b, l, due, w, r, t] of o.q) {
+      const theirT = t * 1e3;
+      if (theirT <= (S.t[i] || 0) && S.seen[i]) continue; // наше новее
+      S.box[i] = b; S.seen[i] = 1; S.t[i] = theirT || S.t[i];
+      if (l >= 0) { S.lvl[i] = l; S.due[i] = due * 6e4; } else { delete S.lvl[i]; delete S.due[i]; }
+      if (w) S.wrong[i] = Math.max(S.wrong[i] || 0, w);
+      if (r) S.right[i] = Math.max(S.right[i] || 0, r);
+      changed++;
+    }
+    for (const [d, n] of Object.entries(o.d || {})) S.days[d] = Math.max(S.days[d] || 0, n);
+    const seenEx = new Set(S.exams.map(e => e.d));
+    S.exams = S.exams.concat((o.e || []).filter(e => !seenEx.has(e.d))).sort((a, b) => a.d - b.d).slice(-30);
+    save();
+    return changed;
+  }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok; }
+  }
+
+  /* ---------- настройки ---------- */
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  function settings() {
+    const sw = (id, on, label, sub) => `<label class="switch-row"><span><b>${label}</b><br><span class="muted small">${sub}</span></span><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
+    view(`
+      ${backBar('Настройки')}
+      <div class="section-title">Цель на день</div>
+      <section class="card">
+        <div class="chips">${[10, 20, 30, 50, 75, 100].map(g => `<button class="chip ${S.goal === g ? 'on' : ''}" data-goal="${g}"><span>${g}</span></button>`).join('')}</div>
+        <p class="small muted" style="margin:10px 0 0">Сколько ответов в день. 500 вопросов × 3 верных ответа ≈ 1500 ответов: при цели 50 это около месяца, при 100 — около двух недель.</p>
+      </section>
+
+      <div class="section-title">Тема</div>
+      <section class="card">
+        <div class="seg">${[['auto', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']].map(([v, l]) => `<button class="${S.theme === v ? 'on' : ''}" data-theme-set="${v}">${l}</button>`).join('')}</div>
+      </section>
+
+      <div class="section-title">Звук и вибрация</div>
+      <section class="card">
+        ${sw('snd', S.sound, 'Звук', 'Короткий сигнал на верный и неверный ответ')}
+        ${sw('vib', S.vibro, 'Вибрация', 'Работает на Android, на iPhone браузер её не поддерживает')}
+      </section>
+
+      <div class="section-title">Перенос прогресса на другое устройство</div>
+      <section class="card">
+        <p style="margin-top:0">Прогресс хранится отдельно в каждом браузере. Чтобы перенести его с ноутбука на телефон или обратно:</p>
+        <ol class="steps">
+          <li>На устройстве, где больше прогресса, нажми «Скопировать ссылку».</li>
+          <li>Отправь её себе (в Telegram, заметки) и открой на другом устройстве — прогресс подтянется сам.</li>
+        </ol>
+        <div class="row">
+          <button class="btn" id="cpLink">Скопировать ссылку</button>
+          <button class="btn ghost" id="cpCode">Скопировать код</button>
+        </div>
+        <p class="small muted">Прогресс объединяется: по каждому вопросу берётся самый свежий ответ, ничего не затирается.</p>
+        <textarea id="code" class="search" rows="3" placeholder="Или вставь код сюда…"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn ghost" id="imp">Загрузить код</button></div>
+      </section>
+
+      <div class="section-title">Приложение на телефоне</div>
+      <section class="card">
+        ${standalone() ? '<p style="margin:0">Уже установлено ✓ Работает и без интернета.</p>' : `
+        ${installEvt ? '<button class="btn" id="install">Установить приложение</button>' : ''}
+        <ul class="steps">
+          <li><b>iPhone:</b> открой сайт в Safari → кнопка «Поделиться» → «На экран „Домой“».</li>
+          <li><b>Android:</b> Chrome → меню ⋮ → «Установить приложение» или «Добавить на гл. экран».</li>
+        </ul>
+        <p class="small muted" style="margin-bottom:0">После установки появится иконка, а приложение будет открываться без браузера и работать без интернета.</p>`}
+      </section>
+
+      <div class="section-title">Сброс</div>
+      <section class="card">
+        <button class="btn bad" id="reset">Сбросить весь прогресс</button>
+      </section>
+    `);
+    app.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => { S.goal = +b.dataset.goal; save(); settings(); });
+    app.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => { S.theme = b.dataset.themeSet; save(); applyTheme(); settings(); });
+    app.querySelector('#snd').onchange = e => { S.sound = e.target.checked; save(); if (S.sound) beep([660, 990]); };
+    app.querySelector('#vib').onchange = e => { S.vibro = e.target.checked; save(); if (S.vibro && navigator.vibrate) navigator.vibrate(20); };
+    app.querySelector('#cpLink').onclick = async () => {
+      const url = location.href.split('#')[0] + '#sync=' + await exportCode();
+      toast(await copy(url) ? 'Ссылка скопирована' : 'Не получилось скопировать');
+    };
+    app.querySelector('#cpCode').onclick = async () => toast(await copy(await exportCode()) ? 'Код скопирован' : 'Не получилось скопировать');
+    app.querySelector('#imp').onclick = async () => {
+      const v = app.querySelector('#code').value;
+      if (!v.trim()) return;
+      try { const n = await importCode(v); toast(`Загружено: обновлено ${nq(n)}`); app.querySelector('#code').value = ''; }
+      catch { toast('Код не подошёл — скопируй его целиком'); }
+    };
+    const inst = app.querySelector('#install');
+    if (inst) inst.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; settings(); };
+    app.querySelector('#reset').onclick = () => {
+      if (confirm('Точно сбросить весь прогресс? Это нельзя отменить.')) {
+        const keep = { range: S.range, order: S.order, goal: S.goal, sound: S.sound, vibro: S.vibro, examN: S.examN, examMin: S.examMin };
+        Object.assign(S, structuredClone(DEF), keep); save(); home();
+      }
+    };
+  }
+
+  function applyTheme() {
+    const r = document.documentElement;
+    if (S.theme === 'auto') r.removeAttribute('data-theme'); else r.dataset.theme = S.theme;
+    const dark = S.theme === 'dark' || (S.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.querySelectorAll('meta[name=theme-color]').forEach(m => m.content = dark ? '#0b0c10' : '#f5f6fa');
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+
+  /* ---------- старт ---------- */
+  async function syncFromHash() {
+    if (!location.hash.startsWith('#sync=')) return false;
+    const code = location.hash.slice(6);
+    history.replaceState(null, '', location.pathname + location.search);
+    try { const n = await importCode(code); toast(`Прогресс перенесён: ${nq(n)}`); }
+    catch { toast('Ссылка с прогрессом повреждена'); }
+    return true;
+  }
+  window.addEventListener('hashchange', async () => { if (await syncFromHash()) home(); });
+
+  async function boot() {
+    await syncFromHash();
+    applyTheme();
+    updateTop();
+    home();
+  }
+  boot();
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
 })();
