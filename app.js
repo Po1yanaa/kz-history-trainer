@@ -17,8 +17,9 @@
     days: {}, exams: [], range: 'all', order: 'rand', goal: 30, sound: true, vibro: true,
     examN: 25, examMin: 0, theme: 'auto', group: 'num', bolt: { best: 0, runs: [] },
   };
-  const S = Object.assign(structuredClone(DEF), load());
-  for (const k of Object.keys(DEF)) if (S[k] == null) S[k] = structuredClone(DEF[k]);
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const S = Object.assign(clone(DEF), load());
+  for (const k of Object.keys(DEF)) if (S[k] == null) S[k] = clone(DEF[k]);
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); updateTop(); }
 
@@ -361,10 +362,10 @@
         const fb = app.querySelector('#fb');
         if (ok) {
           if (isMastered(i)) { work.splice(work.indexOf(i), 1); refill(); }
-          fb.innerHTML = `<div class="msg ok">${isMastered(i) ? 'Верно! Вопрос выучен ✓' : 'Верно!'}</div><button class="btn">Дальше</button>`;
+          fb.innerHTML = `${isMastered(i) ? '<div class="msg ok">Выучен ✓</div>' : ''}<button class="btn wide-btn">Дальше</button>`;
           later(next, isMastered(i) ? 1100 : 700);
         } else {
-          fb.innerHTML = `<div class="msg bad">Неверно. Правильный ответ подсвечен зелёным</div><button class="btn">Дальше</button>`;
+          fb.innerHTML = `<button class="btn wide-btn">Дальше</button>`;
         }
         fb.querySelector('.btn').onclick = next;
       }
@@ -398,20 +399,7 @@
       const i = deck[pos];
       view(`
         ${progBar(pos, deck.length)}
-        <div class="flash" id="flash">
-          <div class="flash-inner">
-            <div class="flash-face front">
-              <div class="lbl">№${i + 1} ${dots(i)}</div>
-              <div class="txt">${esc(QS[i][0])}</div>
-              <div class="tap">нажми, чтобы перевернуть</div>
-            </div>
-            <div class="flash-face back">
-              <div class="lbl">ответ</div>
-              <div class="qsm">${esc(QS[i][0])}</div>
-              <div class="txt">${esc(QS[i][1])}</div>
-            </div>
-          </div>
-        </div>
+        <div class="flash" id="flash"></div>
         <div class="flash-actions">
           <button class="btn bad" id="no">Ещё не знаю</button>
           <button class="btn ok" id="yes">Знаю</button>
@@ -425,8 +413,18 @@
       });
       bindQuit(() => false);
       const fl = app.querySelector('#flash');
+      const face = back => back
+        ? `<div class="flash-face is-back"><div class="lbl">ответ</div><div class="qsm">${esc(QS[i][0])}</div><div class="txt">${esc(QS[i][1])}</div></div>`
+        : `<div class="flash-face"><div class="lbl">№${i + 1} ${dots(i)}</div><div class="txt">${esc(QS[i][0])}</div><div class="tap">нажми, чтобы перевернуть</div></div>`;
+      fl.innerHTML = face(false);
       fl.onclick = flip;
-      function flip() { flipped = !flipped; fl.classList.toggle('flipped', flipped); }
+      let turning = false;
+      function flip() {
+        if (turning) return;
+        turning = true; flipped = !flipped;
+        fl.classList.add('turning');
+        setTimeout(() => { fl.innerHTML = face(flipped); fl.offsetWidth; fl.classList.remove('turning'); turning = false; }, 160);
+      }
       app.querySelector('#yes').onclick = () => answer(true);
       app.querySelector('#no').onclick = () => answer(false);
       app.querySelector('#only').onchange = e => { onlyLeft = e.target.checked; build(); show(); };
@@ -630,7 +628,7 @@
         record(i, ok);
         markAnswer(o);
         const fb = app.querySelector('#fb');
-        fb.innerHTML = `<div class="msg ${ok ? 'ok' : 'bad'}">${ok ? 'Верно!' : 'Неверно'}</div><button class="btn">Дальше</button>`;
+        fb.innerHTML = `<button class="btn wide-btn">Дальше</button>`;
         fb.querySelector('.btn').onclick = () => { pos++; show(); };
         if (ok) later(() => { pos++; show(); }, 800);
       }
@@ -1003,7 +1001,7 @@
     app.querySelector('#reset').onclick = () => {
       if (confirm('Точно сбросить весь прогресс? Это нельзя отменить.')) {
         const keep = { range: S.range, order: S.order, goal: S.goal, sound: S.sound, vibro: S.vibro, examN: S.examN, examMin: S.examMin };
-        Object.assign(S, structuredClone(DEF), keep); save(); home();
+        Object.assign(S, clone(DEF), keep); save(); home();
       }
     };
   }
