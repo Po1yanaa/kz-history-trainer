@@ -174,7 +174,8 @@
     ({
       home,
       learn: () => learn(rangeIds()),
-      errors: () => learn(ALL.filter(isError), 'errors'),
+      errors: errorsView,
+      fixErrors: () => learn(ALL.filter(isError), 'errors'),
       review: () => runTest(shuffle(ALL.filter(isDue)), { title: 'Повторение', review: true }),
       cards, write, bolt, test: testSetup, exam: examSetup, list, hard, stats, settings,
     }[where] || home)();
@@ -229,6 +230,12 @@
         </div>
       </section>
 
+      ${err ? `<button class="due errs" data-go="errors">
+        <div class="ico c4">${svg(ICON.errors)}</div>
+        <div><b>Работа над ошибками · ${nq(err)}</b><br><span>Вопросы, где ты ошиблась. Уходят отсюда, когда ответишь верно ${MASTER} раза подряд</span></div>
+        <span class="go">→</span>
+      </button>` : ''}
+
       ${due ? `<button class="due" data-go="review">
         <div class="ico c1">${svg(ICON.review)}</div>
         <div><b>Пора повторить ${nq(due)}</b><br><span>Выученные вопросы возвращаются через 1, 3, 7, 16 и 35 дней, чтобы не забылись к экзамену</span></div>
@@ -257,7 +264,7 @@
         ${mode('bolt', 'bolt', 'c2', 'Молния', `60 секунд — сколько успеешь. ${S.bolt.best ? `Рекорд: ${S.bolt.best}` : 'Поставь первый рекорд'}`, 'hl2')}
         ${mode('test', 'test', 'c3', 'Тест', 'Случайные вопросы, ответ видно сразу')}
         ${mode('exam', 'exam', 'c4', 'Пробный экзамен', `${S.examN} из всех 500${S.examMin ? `, ${S.examMin} мин` : ''}, результат в конце`, 'wide')}
-        ${mode('errors', 'errors', 'c5', 'Работа над ошибками', err ? `${nq(err)} с ошибками, ещё не исправлены` : 'Ошибок пока нет', 'wide' + (err ? '' : ' off'))}
+        ${mode('errors', 'errors', 'c5', 'Работа над ошибками', err ? `${nq(err)} с ошибками, ещё не исправлены` : 'Сюда попадают вопросы, где ошиблась. Пока пусто', 'wide')}
         ${mode('hard', 'hard', 'c4', 'Самые трудные', hardN ? `${nq(hardN)}, где ошибалась 2 раза и больше` : 'Появятся, когда будут повторные ошибки', 'wide' + (hardN ? '' : ' off'))}
       </div>
 
@@ -801,6 +808,37 @@
       }
       show();
     }
+  }
+
+  /* ---------- работа над ошибками ---------- */
+  function errorsView() {
+    const list = ALL.filter(isError).sort((a, b) => (S.t[b] || 0) - (S.t[a] || 0));
+    if (!list.length) return view(`
+      ${backBar('Работа над ошибками')}
+      <section class="card" style="text-align:center">
+        <div class="big grad">✓</div>
+        <h2 style="margin-top:12px">Ошибок нет</h2>
+        <p class="muted">Каждый вопрос, где ты ответишь неверно, попадёт сюда. Он уйдёт из списка, когда ответишь на него верно ${MASTER} раза подряд.</p>
+        <button class="btn" data-go="home">На главную</button>
+      </section>`);
+    view(`
+      ${backBar('Работа над ошибками')}
+      <section class="card errs-head">
+        <div><b class="errs-n">${list.length}</b> <span class="muted">${plural(list.length, 'вопрос', 'вопроса', 'вопросов')} с ошибками</span></div>
+        <p class="small muted" style="margin:6px 0 14px">Сверху — последние. Вопрос уйдёт отсюда, когда ответишь на него верно ${MASTER} раза подряд.</p>
+        <div class="row">
+          <button class="btn" data-go="fixErrors" style="flex:1">Исправлять</button>
+          <button class="btn ghost" id="errTest">Тест по ошибкам</button>
+        </div>
+      </section>
+      <div class="list">${list.map(i => `
+        <div class="li">
+          <div class="n">${i + 1}</div>
+          <div class="q">${esc(QS[i][0])} <span class="badge">✕${S.wrong[i]}</span></div>
+          <div class="a">${esc(QS[i][1])}</div>
+          <div class="edots">${dots(i)}</div>
+        </div>`).join('')}</div>`);
+    app.querySelector('#errTest').onclick = () => runTest(shuffle(list), { title: 'Тест по ошибкам' });
   }
 
   /* ---------- самые трудные ---------- */

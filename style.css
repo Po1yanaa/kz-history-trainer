@@ -482,3 +482,9 @@ textarea.search { resize: vertical; font-size: 13px; font-family: ui-monospace, 
 .sheet-done { width: 100%; margin-top: 18px; padding: 15px; }
 .tile .t1 { white-space: nowrap; }
 .tile.row .t1 { white-space: normal; }
+
+/* ---------- ошибки ---------- */
+.due.errs { border-color: rgba(251,113,133,.45); background: linear-gradient(135deg, rgba(251,113,133,.16), rgba(251,113,133,.04)); }
+.due.errs .go { color: var(--bad); }
+.errs-head b.errs-n { font-size: 34px; font-weight: 800; letter-spacing: -1px; }
+.edots { grid-column: 2; margin-top: 4px; }
