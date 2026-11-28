@@ -426,16 +426,17 @@
   /* ---------- карточки ---------- */
   function cards() {
     let onlyLeft = rangeIds().some(i => !isMastered(i));
-    let deck, pos;
-    const build = () => { deck = ordered(rangeIds().filter(i => !onlyLeft || !isMastered(i))); pos = 0; };
+    let deck, pos, missed, round, known;
+    // круг 1 — вся колода; «не знаю» откладываются и идут следующим кругом
+    const build = () => { deck = ordered(rangeIds().filter(i => !onlyLeft || !isMastered(i))); pos = 0; missed = []; round = 1; known = 0; };
     build();
 
     function show() {
       let flipped = false;
-      if (pos >= deck.length) return finish();
+      if (pos >= deck.length) return missed.length ? nextRound() : finish();
       const i = deck[pos];
       view(`
-        ${progBar(pos, deck.length)}
+        ${progBar(pos, deck.length, round > 1 ? `круг ${round} · ` : '')}
         <div class="flash" id="flash"></div>
         <div class="flash-actions">
           <button class="btn bad" id="no">Ещё не знаю</button>
@@ -468,15 +469,31 @@
 
       function answer(knew) {
         record(i, knew);
-        if (!knew) deck.splice(Math.min(deck.length, pos + 4 + (Math.random() * 4 | 0)), 0, i); // вернётся через несколько карточек
+        if (knew) known++; else missed.push(i);
         pos++; show();
       }
+    }
+    function nextRound() {
+      const n = missed.length;
+      view(`
+        <section class="card" style="text-align:center">
+          <div class="muted small">Круг ${round} пройден</div>
+          <h1 style="margin-top:10px">Ещё ${n} ${plural(n, 'карточка', 'карточки', 'карточек')}</h1>
+          <p class="muted">Это те, на которых ты нажала «Ещё не знаю». Пройдём их ещё раз — и так, пока не останется ни одной.</p>
+          <div class="row" style="justify-content:center;margin-top:16px">
+            <button class="btn" id="go">Продолжить</button>
+            <button class="btn ghost" data-go="home">На главную</button>
+          </div>
+        </section>`, e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go_(); } });
+      const go_ = () => { deck = shuffle(missed); missed = []; pos = 0; round++; show(); };
+      app.querySelector('#go').onclick = go_;
     }
     function finish() {
       view(`
         <section class="card" style="text-align:center">
           <div class="big grad">✓</div>
-          <h1 style="margin-top:12px">Колода пройдена</h1>
+          <h1 style="margin-top:12px">Все карточки знаешь</h1>
+          <p class="muted" style="margin-bottom:0">${round > 1 ? `Понадобилось кругов: ${round}.` : 'С первого круга!'}</p>
           <p class="muted">Теперь закрепи в «Заучивании» или «Написать ответ» — там нужно вспомнить без подсказки.</p>
           <div class="row" style="justify-content:center;margin-top:16px">
             <button class="btn" data-go="learn">Заучивание</button>
@@ -577,6 +594,21 @@
       }
     }
     function next() { pos++; show(); }
+    function nextRound() {
+      const n = missed.length;
+      view(`
+        <section class="card" style="text-align:center">
+          <div class="muted small">Круг ${round} пройден</div>
+          <h1 style="margin-top:10px">Ещё ${n} ${plural(n, 'карточка', 'карточки', 'карточек')}</h1>
+          <p class="muted">Это те, на которых ты нажала «Ещё не знаю». Пройдём их ещё раз — и так, пока не останется ни одной.</p>
+          <div class="row" style="justify-content:center;margin-top:16px">
+            <button class="btn" id="go">Продолжить</button>
+            <button class="btn ghost" data-go="home">На главную</button>
+          </div>
+        </section>`, e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go_(); } });
+      const go_ = () => { deck = shuffle(missed); missed = []; pos = 0; round++; show(); };
+      app.querySelector('#go').onclick = go_;
+    }
     function finish() {
       view(`
         <section class="card" style="text-align:center">
