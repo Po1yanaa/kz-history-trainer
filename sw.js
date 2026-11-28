@@ -1,6 +1,6 @@
 // Кэш для работы без интернета. При обновлении файлов поменяй версию.
-const CACHE = 'tarih500-v2';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'questions.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'tarih500-v3';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'questions.js', 'topics.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
