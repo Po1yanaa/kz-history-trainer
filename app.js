@@ -181,7 +181,6 @@
   }
 
   /* ---------- главная ---------- */
-  let topicsOpen = false;
   function home() {
     const m = ALL.filter(isMastered).length;
     const p = ALL.filter(i => S.seen[i] && !isMastered(i)).length;
@@ -236,34 +235,14 @@
         <span class="go">→</span>
       </button>` : ''}
 
-      <div class="section-title">Какие вопросы учим</div>
-      ${TOPICS.length ? `<div class="seg" style="margin-bottom:12px">
-        <button class="${S.group !== 'topic' ? 'on' : ''}" data-group="num">По номерам</button>
-        <button class="${S.group === 'topic' ? 'on' : ''}" data-group="topic">По темам</button>
-      </div>` : ''}
-      ${S.group === 'topic' && TOPICS.length ? `
-        <div class="topics ${topicsOpen ? 'open' : ''}">
-          ${[['all', 'Все 500 вопросов', 'все темы сразу']].concat(TOPICS.map(t => ['t' + t[0], t[1], t[2]])).map(([r, name, per]) => {
-            const list = rangeIds(r), done = list.filter(isMastered).length;
-            return `<button class="trow ${String(S.range) === r ? 'on' : ''}" data-range="${r}">
-              <span class="tname">${esc(name)}${per ? `<small>${per}</small>` : ''}</span>
-              <span class="tcount">${done}/${list.length}</span>
-              <span class="tbar"><span style="width:${done / list.length * 100}%"></span></span>
-            </button>`;
-          }).join('')}
-          <button class="tmore" id="tmore">${topicsOpen ? 'Свернуть ▴' : `Выбрать тему · всего ${TOPICS.length} ▾`}</button>
-        </div>` : `
-        <div class="chips">
-          ${chip('all', 'Все 500')}
-          ${blocks.map((b, k) => chip(String(k), `${b[0] + 1}–${b[1]}`)).join('')}
-        </div>
-        <p class="small muted" style="margin:8px 2px 0">Можно взять все 500 или учить блоками по 50. Полоска под номером блока показывает, сколько в нём уже выучено.</p>`}
-
-      <div class="section-title">Порядок вопросов</div>
-      <div class="seg">
-        <button class="${S.order === 'rand' ? 'on' : ''}" data-order="rand">Вперемешку</button>
-        <button class="${S.order === 'seq' ? 'on' : ''}" data-order="seq">По порядку</button>
-      </div>
+      <button class="scope" id="scope">
+        <span class="scope-txt">
+          <span class="scope-k">Учим</span>
+          <b>${esc(String(S.range) === 'all' ? 'Все 500 вопросов' : String(S.range)[0] === 't' ? rangeLabel() : `Вопросы ${rangeLabel()}`)}</b>
+          <span class="scope-sub">${rIds.length - rLeft} из ${rIds.length} выучено · ${S.order === 'rand' ? 'вперемешку' : 'по порядку'}</span>
+        </span>
+        <span class="scope-btn">Изменить</span>
+      </button>
 
       <div class="section-title">Учить</div>
       <div class="modes">
@@ -289,10 +268,62 @@
       </div>
     `);
 
-    app.querySelectorAll('[data-group]').forEach(b => b.onclick = () => { S.group = b.dataset.group; if (S.group === 'num' && String(S.range)[0] === 't') S.range = 'all'; if (S.group === 'topic' && String(S.range)[0] !== 't') S.range = 'all'; save(); home(); });
-    app.querySelectorAll('[data-order]').forEach(b => b.onclick = () => { S.order = b.dataset.order; save(); home(); });
-    app.querySelectorAll('[data-range]').forEach(b => b.onclick = () => { S.range = b.dataset.range; topicsOpen = false; save(); home(); });
-    const tm = app.querySelector('#tmore'); if (tm) tm.onclick = () => { topicsOpen = !topicsOpen; home(); };
+    app.querySelector('#scope').onclick = scopeSheet;
+  }
+
+  /* ---------- выбор вопросов (нижняя панель) ---------- */
+  function scopeSheet() {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    document.body.appendChild(wrap);
+    document.body.style.overflow = 'hidden';
+    let tab = String(S.range)[0] === 't' ? 'topic' : (S.group === 'topic' ? 'topic' : 'num');
+    const close = () => { wrap.classList.remove('open'); document.body.style.overflow = ''; setTimeout(() => wrap.remove(), 250); home(); };
+    const prog = list => { const d = list.filter(isMastered).length; return [d, list.length]; };
+    function render() {
+      const [ad, an] = prog(ALL);
+      wrap.innerHTML = `
+        <div class="sheet-bg"></div>
+        <div class="sheet" role="dialog" aria-label="Какие вопросы учим">
+          <div class="sheet-grip"></div>
+          <div class="sheet-head"><b>Какие вопросы учим</b><button class="sheet-x" aria-label="Закрыть">✕</button></div>
+          <button class="tile all ${String(S.range) === 'all' ? 'on' : ''}" data-r="all">
+            <span class="t1">Все 500 вопросов</span><span class="t2">${ad}/${an}</span>
+            <span class="tbar"><span style="width:${ad / an * 100}%"></span></span>
+          </button>
+          ${TOPICS.length ? `<div class="seg full">
+            <button class="${tab === 'num' ? 'on' : ''}" data-tab="num">Блоки по 50</button>
+            <button class="${tab === 'topic' ? 'on' : ''}" data-tab="topic">Темы</button>
+          </div>` : ''}
+          ${tab === 'num' ? `<div class="tiles">${blocks.map(([x, y], k) => {
+            const [d, n] = prog(ids(x, y));
+            return `<button class="tile ${String(S.range) === String(k) ? 'on' : ''}" data-r="${k}">
+              <span class="t1">${x + 1}–${y}</span><span class="t2">${d}/${n}</span>
+              <span class="tbar"><span style="width:${d / n * 100}%"></span></span>
+            </button>`;
+          }).join('')}</div>` : `<div class="tlist">${TOPICS.map(t => {
+            const [d, n] = prog(rangeIds('t' + t[0]));
+            return `<button class="tile row ${String(S.range) === 't' + t[0] ? 'on' : ''}" data-r="t${t[0]}">
+              <span class="t1">${esc(t[1])}<small>${t[2]}</small></span><span class="t2">${d}/${n}</span>
+              <span class="tbar"><span style="width:${d / n * 100}%"></span></span>
+            </button>`;
+          }).join('')}</div>`}
+          <div class="sheet-sub">Порядок</div>
+          <div class="seg full">
+            <button class="${S.order === 'rand' ? 'on' : ''}" data-ord="rand">Вперемешку</button>
+            <button class="${S.order === 'seq' ? 'on' : ''}" data-ord="seq">По порядку</button>
+          </div>
+          <button class="btn sheet-done">Готово</button>
+        </div>`;
+      wrap.querySelector('.sheet-bg').onclick = close;
+      wrap.querySelector('.sheet-x').onclick = close;
+      wrap.querySelector('.sheet-done').onclick = close;
+      wrap.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; S.group = tab; save(); const sc = wrap.querySelector('.sheet').scrollTop; render(); wrap.querySelector('.sheet').scrollTop = sc; });
+      wrap.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { S.range = b.dataset.r; save(); const sc = wrap.querySelector('.sheet').scrollTop; render(); wrap.querySelector('.sheet').scrollTop = sc; });
+      wrap.querySelectorAll('[data-ord]').forEach(b => b.onclick = () => { S.order = b.dataset.ord; save(); const sc = wrap.querySelector('.sheet').scrollTop; render(); wrap.querySelector('.sheet').scrollTop = sc; });
+    }
+    render();
+    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
   }
 
   /* ---------- вопрос с вариантами ---------- */
@@ -363,7 +394,6 @@
         if (ok) {
           if (isMastered(i)) { work.splice(work.indexOf(i), 1); refill(); }
           fb.innerHTML = `${isMastered(i) ? '<div class="msg ok">Выучен ✓</div>' : ''}<button class="btn wide-btn">Дальше</button>`;
-          later(next, isMastered(i) ? 1100 : 700);
         } else {
           fb.innerHTML = `<button class="btn wide-btn">Дальше</button>`;
         }
@@ -537,7 +567,6 @@
           put(S.box, b); put(S.wrong, w); put(S.lvl, l); put(S.due, d); S.days[dkey()] = dd || 0;
           record(i, true); ok++; next();
         };
-        if (right) later(next, 1100);
       }
     }
     function next() { pos++; show(); }
@@ -630,7 +659,6 @@
         const fb = app.querySelector('#fb');
         fb.innerHTML = `<button class="btn wide-btn">Дальше</button>`;
         fb.querySelector('.btn').onclick = () => { pos++; show(); };
-        if (ok) later(() => { pos++; show(); }, 800);
       }
     }
 
