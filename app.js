@@ -9,7 +9,7 @@
   const app = document.getElementById('app');
 
   /* ---------- состояние ---------- */
-  const S = Object.assign({ box: {}, wrong: {}, seen: {}, range: 'all', streak: {} }, load());
+  const S = Object.assign({ box: {}, wrong: {}, seen: {}, range: 'all', order: 'rand', streak: {} }, load());
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); updateTop(); }
 
@@ -113,7 +113,13 @@
         ${chip('all', 'Все 500')}
         ${blocks.map((b, k) => chip(String(k), `${b[0] + 1}–${b[1]}`)).join('')}
       </div>
-      <p class="small muted" style="margin:8px 2px 0">Удобно учить блоками по 50. Полоска под номером блока показывает, сколько в нём уже выучено.</p>
+      <p class="small muted" style="margin:8px 2px 0">Можно взять все 500 или учить блоками по 50. Полоска под номером блока показывает, сколько в нём уже выучено.</p>
+
+      <div class="section-title">Порядок вопросов</div>
+      <div class="seg">
+        <button class="${S.order === 'rand' ? 'on' : ''}" data-order="rand">Вперемешку</button>
+        <button class="${S.order === 'seq' ? 'on' : ''}" data-order="seq">По порядку</button>
+      </div>
 
       <div class="section-title">Режим</div>
       <div class="modes">
@@ -149,6 +155,7 @@
       </p>
     `);
 
+    app.querySelectorAll('[data-order]').forEach(b => b.onclick = () => { S.order = b.dataset.order; save(); home(); });
     app.querySelectorAll('[data-range]').forEach(b => b.onclick = () => { S.range = b.dataset.range; save(); home(); });
     app.querySelector('#reset').onclick = () => {
       if (confirm('Точно сбросить весь прогресс?')) { S.box = {}; S.wrong = {}; S.seen = {}; save(); home(); }
@@ -180,8 +187,10 @@
   function learn(pool, errorsMode = false) {
     const total = pool.length;
     // сначала начатые (по возрастанию «коробки»), потом новые по порядку
+    const rnd = {}; pool.forEach(i => rnd[i] = Math.random());
+    const tie = S.order === 'rand' ? (a, b) => rnd[a] - rnd[b] : (a, b) => a - b;
     let rest = pool.filter(i => !isMastered(i))
-      .sort((a, b) => (S.seen[b] ? 1 : 0) - (S.seen[a] ? 1 : 0) || box(b) - box(a) || a - b);
+      .sort((a, b) => (S.seen[b] ? 1 : 0) - (S.seen[a] ? 1 : 0) || box(b) - box(a) || tie(a, b));
     const work = [];
     const refill = () => { while (work.length < 6 && rest.length) work.push(rest.shift()); };
     refill();
@@ -251,7 +260,7 @@
   function cards() {
     let onlyLeft = rangeIds().some(i => !isMastered(i));
     let deck, pos, flipped;
-    const build = () => { deck = shuffle(rangeIds().filter(i => !onlyLeft || !isMastered(i))); pos = 0; };
+    const build = () => { const d = rangeIds().filter(i => !onlyLeft || !isMastered(i)); deck = S.order === 'rand' ? shuffle(d) : d; pos = 0; };
     build();
 
     function show() {

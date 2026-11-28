@@ -109,6 +109,11 @@ h2 { font-size: 22px; }
 .chip span { position: relative; }
 .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
+/* segmented */
+.seg { display: inline-flex; padding: 4px; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.seg button { border: 0; background: none; padding: 9px 18px; border-radius: 10px; font-weight: 700; font-size: 14px; color: var(--muted); transition: background .2s, color .2s; }
+.seg button.on { background: var(--grad); color: #1a1400; }
+
 /* modes */
 .modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .mode {
