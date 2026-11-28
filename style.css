@@ -41,14 +41,14 @@
   }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: hidden; }
 body {
   margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font);
   font-size: 16px; line-height: 1.5; min-height: 100vh; min-height: 100dvh; -webkit-font-smoothing: antialiased;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 body::before {
-  content: ""; position: fixed; top: -20%; left: -10%; right: -10%; height: 70vh; z-index: -1; pointer-events: none;
+  content: ""; position: fixed; top: -20%; left: 0; right: 0; height: 70vh; z-index: -1; pointer-events: none;
   background: radial-gradient(40% 50% at 20% 30%, rgba(250,204,21,.22), transparent 70%),
               radial-gradient(35% 45% at 85% 20%, rgba(245,158,11,.14), transparent 70%);
   filter: blur(20px);
